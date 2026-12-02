@@ -95,10 +95,13 @@ async def _capture(ffmpeg, source, clip_seconds, fps, fit):
     # A network read that goes quiet (googlevideo sometimes just stops sending) fails
     # after 20 s instead of hanging forever; rw_timeout only exists for network inputs.
     network = ["-rw_timeout", "20000000"] if source.startswith(("http://", "https://", "rtmp://")) else []
-    args = ["-hide_banner", "-loglevel", "error", "-nostdin", *network,
+    # Automatic decoder/filter pools waste memory on a 128x32 output. Keep
+    # one worker at each stage, including the raw-video encoder below.
+    args = ["-hide_banner", "-loglevel", "error", "-nostdin",
+            "-threads", "1", "-filter_threads", "1", *network,
             "-t", f"{clip_seconds}", "-i", source, "-an", "-sn",
             "-vf", f"fps={fps},{_scale_filter(fit)},format=rgb24",
-            "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
+            "-threads", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
     try:
         process = await asyncio.create_subprocess_exec(
             ffmpeg, *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
@@ -166,7 +169,8 @@ async def _youtube_capture(ffmpeg, ytdlp, query, clip_seconds, fps, fit, listing
         if not ids:
             return None, 0, "No videos found for that channel or search"
         listings[query] = (ids, time.monotonic())
-    out, error = await _run_ytdlp(ytdlp, ["-f", "bv*[height<=240]/bv*/best", "-g", "--no-playlist",
+    out, error = await _run_ytdlp(ytdlp, ["-f", "bv*[height<=240]/best[height<=240]/bv*[height<=360]/best[height<=360]",
+                                          "-g", "--no-playlist",
                                           "--no-warnings", "--socket-timeout", "15",
                                           f"https://www.youtube.com/watch?v={random.choice(ids)}"],
                                   YOUTUBE_RESOLVE_TIMEOUT)

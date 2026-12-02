@@ -4,7 +4,8 @@ Loops a short clip on the panel — a local file, a direct video URL, or any liv
 stream ffmpeg can open (mp4, GIF, HLS `.m3u8`, RTSP/RTMP).
 
 ffmpeg captures a few seconds at panel resolution and RackTicker loops that
-buffer; nothing is decoded on the render thread. Ships pointed at a free
+buffer; nothing is decoded on the render thread. Decoder, filter and output
+workers are limited to one thread each to reduce memory pressure on small Pis. Ships pointed at a free
 CC-BY demo clip (Big Buck Bunny, served by Mux's public test stream) so it
 plays the moment it's installed — change **source** to your own file or a
 live feed any time. Needs `ffmpeg` on the device (`sudo apt install ffmpeg`
@@ -22,7 +23,9 @@ real watch, not a glimpse.
 Fill in **YouTube channel(s)** instead (a link, an `@handle`, or just a name
 to search for — comma separated for more than one) and every `watch_seconds`
 it picks a random recent upload and plays a silent clip of it, the same way
-as any other source. This needs
+as any other source. It prefers a stream up to 240 pixels high and falls back
+only as far as 360 pixels; it does not fall back to an unrestricted HD stream.
+If no small rendition exists, it keeps the previous clip and reports the error. This needs
 [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) installed separately — it isn't
 bundled, and it needs its own updates as YouTube changes things:
 
