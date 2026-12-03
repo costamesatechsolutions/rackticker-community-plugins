@@ -42,5 +42,29 @@ class WatchTimeTests(unittest.TestCase):
             self.assertEqual(len(starts), 2)
 
 
+    def test_a_failing_source_is_retried_less_and_less_often(self):
+        settings = dict(video.plugin.defaults, youtube="@channel")
+        provider = video.VideoProvider(SimpleNamespace(settings=settings))
+        starts = []
+
+        async def capture(*args):
+            starts.append(clock[0])
+            return None, 0, "Sign in to confirm you're not a bot"
+
+        clock = [1000.0]
+        with mock.patch.object(video, "_youtube_capture", capture), \
+                mock.patch.object(video.shutil, "which", return_value="/usr/bin/tool"), \
+                mock.patch.object(video.time, "monotonic", side_effect=lambda: clock[0]):
+            async def polls(count):
+                for _ in range(count):
+                    await provider.fetch()
+                    clock[0] += 5
+            asyncio.run(polls(12 * 60))         # an hour of a pick that keeps failing
+        gaps = [later - earlier for earlier, later in zip(starts, starts[1:])]
+        self.assertLessEqual(len(starts), 7, "it used to try every minute: sixty times an hour")
+        self.assertEqual(gaps, sorted(gaps))
+        self.assertLessEqual(max(gaps), video.RETRY_MAX + 5)
+
+
 if __name__ == "__main__":
     unittest.main()

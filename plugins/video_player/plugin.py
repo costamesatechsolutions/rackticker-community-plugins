@@ -34,7 +34,13 @@ INLINE_BUDGET = 4.5         # keep our own fetch() well under the 6 s the host g
 YOUTUBE_LIST_TIMEOUT = 120    # listing a channel's uploads (metadata only, no formats resolved)
 YOUTUBE_RESOLVE_TIMEOUT = 150  # resolving the one chosen video to a direct stream URL
 YOUTUBE_LIST_TTL = 3600       # reuse a channel's upload list for an hour instead of re-listing each turn
-RETRY_AFTER = 60              # after a failed capture, wait this long before trying the same thing again
+RETRY_AFTER = 60              # after a failed capture, wait this long before trying the same thing again,
+RETRY_MAX = 1800              # doubling each time it fails again, up to half an hour. A YouTube pick that
+                              # kept failing ran yt-dlp (~50 MB, ~40 s of CPU) every minute on a 512 MB Pi.
+
+
+def retry_wait(failures):
+    return min(RETRY_AFTER * 2 ** max(0, failures - 1), RETRY_MAX)
 
 # Seconds the current clip has actually been on the panel. The screen and its provider
 # share this: a clip is only swapped for the next once it has been watched, not every
@@ -189,6 +195,7 @@ class VideoProvider(Provider):
         self.task, self.task_key = None, None
         self.mode, self.playlist, self.index, self.rotated_at = "source", (), 0, 0.0
         self.pick, self.listings, self.failed_key, self.failed_at = 0, {}, None, 0.0
+        self.failures = 0
 
     async def fetch(self):
         settings = self.context.settings
@@ -220,8 +227,8 @@ class VideoProvider(Provider):
         entry = playlist[self.index]
         nonce = self.pick if mode == "youtube" else None
         key = _settings_key(entry, nonce, settings)
-        retry_wait = key == self.failed_key and now - self.failed_at < RETRY_AFTER
-        if key != self.key and key != self.task_key and not retry_wait:
+        waiting = key == self.failed_key and now - self.failed_at < retry_wait(self.failures)
+        if key != self.key and key != self.task_key and not waiting:
             if self.task and not self.task.done():
                 self.task.cancel()
             ffmpeg = shutil.which("ffmpeg")
@@ -243,10 +250,13 @@ class VideoProvider(Provider):
             if self.task.done():
                 frames, count, error = self.task.result()
                 if error:
+                    # A YouTube pick changes its key each turn, so count failures per source.
+                    self.failures = self.failures + 1 if self.failed_key is not None else 1
                     self.error, self.failed_key, self.failed_at = error, self.task_key, time.monotonic()
                 else:
                     self.frames, self.count, self.fps = frames, count, self.task_key[3]
                     self.key, self.error = self.task_key, None
+                    self.failures, self.failed_key = 0, None
                     # Watch time counts from when the clip actually shows, not from when it was asked for.
                     self.rotated_at = time.monotonic()
                     WATCHED["seconds"] = 0.0
