@@ -22,8 +22,14 @@ from app.core.story import Storyboard
 from app.modules.base import missing, stale_marker
 
 
-POLYMARKET = ("https://gamma-api.polymarket.com/events?active=true&closed=false"
-              "&limit=30&order=volume24hr&ascending=false")
+# The busiest individual markets, grouped by their event here. Asking for events instead
+# returned every market inside each one: 24 MB for 30 events (6,000 markets), which took
+# a 512 MB Pi's parsing helper past 160 MB every refresh until the Pi locked up. This is
+# under 1 MB and ranks the same events.
+POLYMARKET = ("https://gamma-api.polymarket.com/markets?active=true&closed=false"
+              "&limit=200&order=volume24hr&ascending=false")
+# A feed that grows past this is refused rather than parsed on a small device.
+MAX_FEED_BYTES = 6_000_000
 KALSHI = "https://api.elections.kalshi.com/trade-api/v2/events?status=open&limit=200&with_nested_markets=true"
 POLY_BLUE, KALSHI_GREEN = (46, 120, 255), (0, 214, 150)
 PAGE_SECONDS = 4.0
@@ -129,8 +135,30 @@ def kalshi_events(payload):
     return sorted(events, key=lambda row: row["volume"], reverse=True)[:16]
 
 
+def group_markets(markets):
+    """Flat markets (each naming its event) -> the event list polymarket_events reads."""
+    events = {}
+    for market in markets if isinstance(markets, list) else []:
+        if not isinstance(market, dict):
+            continue
+        parent = (market.get("events") or [{}])[0]
+        if not isinstance(parent, dict):
+            continue
+        key = parent.get("id") or market.get("id")
+        event = events.setdefault(key, {"title": parent.get("title") or market.get("question") or "",
+                                        "volume24hr": parent.get("volume24hr"), "markets": [], "sum": 0.0})
+        event["markets"].append(market)
+        try:
+            event["sum"] += float(market.get("volume24hr") or 0)
+        except (TypeError, ValueError):
+            pass
+    for event in events.values():
+        event["volume24hr"] = event["volume24hr"] or event["sum"]
+    return list(events.values())
+
+
 def polymarket_rows(raw):
-    return polymarket_events(json.loads(raw))
+    return polymarket_events(group_markets(json.loads(raw)))
 
 
 def kalshi_rows_from(raw):
@@ -147,7 +175,14 @@ class MarketsProvider(Provider):
     async def _raw(self, url):
         async with self.session.get(url) as response:
             response.raise_for_status()
-            return await response.read()
+            if (response.content_length or 0) > MAX_FEED_BYTES:
+                raise ValueError(f"feed is {response.content_length // 1_000_000} MB; too large to parse here")
+            raw = bytearray()
+            async for chunk in response.content.iter_chunked(65536):
+                raw += chunk
+                if len(raw) > MAX_FEED_BYTES:
+                    raise ValueError("feed is too large to parse here")
+            return bytes(raw)
 
     @staticmethod
     async def _rows(parse, raw):
