@@ -6,7 +6,10 @@ dot moving at its real pace; those still lit by the Sun after dark (the ones you
 could actually see) shine brighter. The space stations are named. Then the count
 and who they belong to.
 
-Orbits from CelesTrak's catalogue of active satellites, worked forward here.
+Orbits from CelesTrak's catalogue of active satellites, worked forward here. When
+CelesTrak does not answer (it stops answering a household that asks too often), the
+smaller SatNOGS catalogue stands in: no Starlink there, but the stations and the
+science and amateur satellites.
 """
 from __future__ import annotations
 
@@ -23,8 +26,10 @@ from rackticker import (Module, Plugin, Provider, Snapshot, Storyboard, draw_tex
                          tiny_width)
 
 CATALOGUE = "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=tle"
-# CelesTrak asks that the same data is not downloaded more than once every two hours.
-CATALOGUE_EVERY, CATALOGUE_RETRY, NEARBY_EVERY, POSITIONS_EVERY = 6 * 3600, 300, 600, 30
+FALLBACK = "https://db.satnogs.org/api/tle/?format=json"
+# CelesTrak asks that the same data is not downloaded more than once every two hours, and
+# firewalls an address that keeps asking; a failure waits half an hour before trying again.
+CATALOGUE_EVERY, CATALOGUE_RETRY, NEARBY_EVERY, POSITIONS_EVERY = 6 * 3600, 1800, 600, 30
 NEARBY_MARGIN = -12          # degrees below the horizon still worth following for the next ten minutes
 
 RE, MU, J2, TAU = 6378.137, 398600.4418, 1.08262668e-3, 2 * math.pi
@@ -170,6 +175,16 @@ def parse_catalogue(text):
     return sats
 
 
+def satnogs_text(payload):
+    """SatNOGS' JSON catalogue as three-line TLE text, so one parser reads both."""
+    rows = []
+    for row in payload if isinstance(payload, list) else []:
+        name, one, two = (str(row.get(key) or "").strip() for key in ("tle0", "tle1", "tle2"))
+        if one and two:
+            rows.append(f"{name[2:] if name.startswith('0 ') else name or 'UNKNOWN'}\n{one}\n{two}")
+    return "\n".join(rows)
+
+
 def nearby(sats, lat, lon, start):
     """The satellites that are up, or come up, over the next ten minutes."""
     observer = site(lat, lon)
@@ -221,18 +236,24 @@ class Feed(Provider):
         age = time.time() - cache.stat().st_mtime if cache.exists() else 1e9
         if age < CATALOGUE_EVERY or (age < 2 * 86400 and not self.sats and self.failed):
             return await offload(parse_catalogue, await asyncio.to_thread(cache.read_text))
-        timeout = aiohttp.ClientTimeout(total=90)
-        try:
-            async with aiohttp.ClientSession(timeout=timeout,
-                                             headers={"User-Agent": "RackTicker satellites plugin"}) as session:
-                async with session.get(CATALOGUE) as response:
+        text = None
+        async with aiohttp.ClientSession(headers={"User-Agent": "RackTicker satellites plugin"}) as session:
+            try:
+                async with session.get(CATALOGUE, timeout=aiohttp.ClientTimeout(total=90, sock_connect=15)) as response:
                     response.raise_for_status()
                     text = await response.text()
-        except (aiohttp.ClientError, TimeoutError):
+            except (aiohttp.ClientError, TimeoutError):
+                try:
+                    async with session.get(FALLBACK, timeout=aiohttp.ClientTimeout(total=60, sock_connect=15)) as response:
+                        response.raise_for_status()
+                        text = await offload(satnogs_text, await response.json(content_type=None))
+                except (aiohttp.ClientError, TimeoutError, ValueError):
+                    pass
+        if not text:
             self.failed = True
             if age < 2 * 86400:
                 return await offload(parse_catalogue, await asyncio.to_thread(cache.read_text))
-            raise
+            raise ConnectionError("No satellite catalogue answered")
         sats = await offload(parse_catalogue, text)
         if sats:
             await asyncio.to_thread(cache.write_text, text)
@@ -265,13 +286,13 @@ class Feed(Provider):
                 sats = task.result()
             except Exception:
                 sats = None
-                self.problem = "CelesTrak not answering"
+                self.problem = "No satellite catalogue answering"
             else:
-                self.problem = None if sats else "CelesTrak list empty"
+                self.problem = None if sats else "Satellite catalogue empty"
             if sats:
                 self.sats, self.sats_at, self.near_key = sats, clock, None
             elif self.problem:
-                # Retry in five minutes, not on every poll: CelesTrak blocks a flood of requests.
+                # Retry in half an hour, not on every poll: CelesTrak blocks a flood of requests.
                 self.retry_at = clock + CATALOGUE_RETRY
         if not self.sats:
             if self.problem:

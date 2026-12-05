@@ -21,6 +21,11 @@ class WorkTests(unittest.TestCase):
     def test_catalogue_parse_skips_junk(self):
         self.assertEqual(sats.parse_catalogue(TEXT), [ISS])
 
+    def test_satnogs_catalogue_reads_like_celestrak(self):
+        payload = [{"tle0": "0 " + ISS[0], "tle1": ISS[1], "tle2": ISS[2]}, {"tle0": "0 HALF", "tle1": "", "tle2": ""}]
+        self.assertEqual(sats.parse_catalogue(sats.satnogs_text(payload)), [ISS])
+        self.assertEqual(sats.satnogs_text({"detail": "throttled"}), "")
+
     def test_groups(self):
         self.assertEqual(sats.group("STARLINK-1007"), "starlink")
         self.assertEqual(sats.group("ONEWEB-0012"), "oneweb")
@@ -58,7 +63,7 @@ class FeedTests(unittest.TestCase):
             await feed.fetch()          # starts the download; nothing to show yet
             await asyncio.sleep(0.05)
             for _ in range(3):
-                with self.assertRaisesRegex(RuntimeError, "CelesTrak not answering"):
+                with self.assertRaisesRegex(RuntimeError, "No satellite catalogue answering"):
                     await feed.fetch()
                 await asyncio.sleep(0.05)
 
