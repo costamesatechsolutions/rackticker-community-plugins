@@ -33,7 +33,7 @@ GREEN, AMBER, RED, CYAN, BLUE = (80, 230, 120), (255, 176, 40), (255, 50, 35), (
 
 RATE_EVERY, LIST_EVERY, LEGACY_EVERY = 10, 60, 30
 HISTORY = 10 * 60
-TIMEOUT = 4
+TIMEOUT = 10
 PAGE = 200
 CARD = {"internet": 7.0, "clients": 5.0, "gear": 6.0, "top": 6.0, "speed": 5.0}
 
@@ -135,6 +135,7 @@ class Feed(Provider):
         self.next_rate = self.next_list = self.next_legacy = 0.0
         self.alerted = set()
         self.key_used = None
+        self.task, self.problem, self.shapes = None, None, set()
 
     def _base(self, settings):
         host = settings["host"].strip().rstrip("/")
@@ -150,7 +151,26 @@ class Feed(Provider):
             if response.status == 401:
                 raise PermissionError("UniFi refused the API key")
             response.raise_for_status()
-            return await offload(parse_json, await response.read())
+            payload = await offload(parse_json, await response.read())
+        if self.context.settings.get("diagnostics"):
+            self._shape(url, payload)
+        return payload
+
+    def _shape(self, url, payload):
+        """Print the field names an endpoint sent, once, to the log: what to check when a
+        console's answer differs from the documented one. Names only, never values."""
+        import re, sys
+        where = re.sub(r"[0-9a-f-]{20,}", "{id}", url.split("://", 1)[-1].split("/", 1)[-1].split("?")[0])
+        if where in self.shapes:
+            return
+        self.shapes.add(where)
+        def names(value, depth=0):
+            if isinstance(value, dict) and depth < 2:
+                return {key: names(item, depth + 1) for key, item in value.items()}
+            if isinstance(value, list):
+                return [names(value[0], depth + 1)] if value else []
+            return type(value).__name__
+        print(f"unifi shape {where}: {json.dumps(names(payload))[:1500]}", file=sys.stderr)
 
     async def _site(self, base, key, wanted):
         payload = await self._get(f"{base}/proxy/network/integration/v1/sites?limit=50", key)
@@ -174,16 +194,10 @@ class Feed(Provider):
                 break
         return clients_from(pages)
 
-    async def fetch(self):
-        settings = self.context.settings
-        key = settings["api_key"].strip()
-        if not key:
-            raise ValueError("Add your UniFi API key in Settings (UniFi Network → Settings → Control Plane → Integrations)")
-        base = self._base(settings)
+    async def _cycle(self, settings, key, base):
+        """One pass over whatever is due. Runs in the worker, never against the round's deadline."""
         if self.session is None or self.session.closed:
             self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT))
-        if key != self.key_used:          # a new key or console: start over
-            self.site, self.legacy, self.key_used = None, True, key
         if self.site is None:
             self.site = await self._site(base, key, settings["site"])
         site_id, reference = self.site
@@ -226,9 +240,45 @@ class Feed(Provider):
                 self.health = health_from(health)
             if not isinstance(top, Exception):
                 self.top = top_from(top)
+
+    async def _worker(self, key, base):
+        """Talks to the console in its own task: a first visit is a handful of HTTPS requests,
+        more than a Pi 3 finishes in the six seconds a round is given."""
+        wait = 2
+        while True:
+            try:
+                await self._cycle(self.context.settings, key, base)
+                self.problem, wait = None, 2
+            except asyncio.CancelledError:
+                raise
+            except PermissionError as exc:
+                self.problem, wait = str(exc), 120           # a refused key will not fix itself in seconds
+            except Exception as exc:
+                self.problem = f"UniFi console not answering ({type(exc).__name__})"
+                wait = min(60, wait * 2)
+            await asyncio.sleep(wait)
+
+    async def fetch(self):
+        settings = self.context.settings
+        key = settings["api_key"].strip()
+        if not key:
+            raise ValueError("Add your UniFi API key in Settings (UniFi Network → Settings → Control Plane → Integrations)")
+        base = self._base(settings)
+        if (key, base) != self.key_used or self.task is None or self.task.done():
+            if self.task is not None:
+                self.task.cancel()
+            if (key, base) != self.key_used:          # a new key or console: start over
+                self.site, self.legacy, self.problem = None, True, None
+                self.devices, self.clients, self.rates, self.health, self.top = [], None, [], {}, []
+                self.next_rate = self.next_list = self.next_legacy = 0.0
+            self.key_used = (key, base)
+            self.task = asyncio.ensure_future(self._worker(key, base))
+        if not (self.devices or self.clients):
+            if self.problem:
+                raise RuntimeError(self.problem)
+            return Snapshot(None)
         return Snapshot({"devices": self.devices, "clients": self.clients, "gateway": self.gateway_stats,
-                         "rates": list(self.rates), "health": self.health, "top": self.top,
-                         "checked": bool(self.devices or self.clients)})
+                         "rates": list(self.rates), "health": self.health, "top": self.top, "checked": True})
 
     def _alerts(self, settings):
         if not settings["alert"]:
@@ -242,6 +292,8 @@ class Feed(Provider):
                 self.alerted.discard(device["id"])
 
     async def close(self):
+        if self.task is not None:
+            self.task.cancel()
         if self.session and not self.session.closed:
             await self.session.close()
 
@@ -467,13 +519,16 @@ def validate_settings(settings):
 
 plugin = Plugin(
     "unifi", "UniFi", module=UniFi, provider=Feed, validate_settings=validate_settings,
-    defaults={"host": "", "api_key": "", "site": "default", "alert": True, "check_certificate": False},
+    defaults={"host": "", "api_key": "", "site": "default", "alert": True, "check_certificate": False,
+              "diagnostics": False},
     help={"host": "Your UniFi console's address on your network, like 192.168.1.1",
           "api_key": "Make one in UniFi Network → Settings → Control Plane → Integrations",
           "site": "Which site to show, by name; the first one if none matches",
           "alert": "Take over the display when a UniFi device goes offline",
-          "check_certificate": "Consoles use their own certificate; leave off unless you gave yours a real one"},
+          "check_certificate": "Consoles use their own certificate; leave off unless you gave yours a real one",
+          "diagnostics": "Write the field names the console sends to the log (never values), for fixing this plugin"},
     ui={"host": {"label": "Console address"}, "api_key": {"type": "secret", "label": "API key"},
         "site": {"advanced": True}, "alert": {"label": "Take over when gear goes offline"},
-        "check_certificate": {"advanced": True, "label": "Check the console's certificate"}},
+        "check_certificate": {"advanced": True, "label": "Check the console's certificate"},
+        "diagnostics": {"advanced": True}},
 )

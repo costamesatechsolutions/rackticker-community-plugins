@@ -80,10 +80,16 @@ async def run_feed(settings, legacy=True, rounds=1):
     results = []
     try:
         for _ in range(rounds):
-            try:
-                results.append(await feed.fetch())
-            except Exception as exc:
-                results.append(exc)
+            result = None
+            for _ in range(40):                  # the worker answers a moment after the first round
+                try:
+                    result = await feed.fetch()
+                except Exception as exc:
+                    result = exc
+                if isinstance(result, Exception) or (result is not None and result.data):
+                    break
+                await asyncio.sleep(0.02)
+            results.append(result)
     finally:
         await feed.close()
         await runner.cleanup()
@@ -117,7 +123,7 @@ class ReadingTests(unittest.TestCase):
 
     def test_wrong_key_and_no_key(self):
         (result,), _, _ = asyncio.run(run_feed({"api_key": "wrong"}))
-        self.assertIsInstance(result, PermissionError)
+        self.assertIn("refused the API key", str(result))
         (result,), asked, _ = asyncio.run(run_feed({"api_key": ""}))
         self.assertIn("API key", str(result))
         self.assertEqual(asked, [])
@@ -132,6 +138,19 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(unifi.rate_text(1_240_000_000), "1.2G")
         self.assertEqual(unifi.rate_text(830_000), "830K")
         self.assertEqual(unifi.rate_text(None), "--")
+
+
+class DiagnosticsTests(unittest.TestCase):
+    def test_logs_field_names_not_values(self):
+        import contextlib, io
+        log = io.StringIO()
+        with contextlib.redirect_stderr(log):
+            asyncio.run(run_feed({"api_key": "good", "diagnostics": True}))
+        text = log.getvalue()
+        self.assertIn("unifi shape proxy/network/integration/v1/sites/{id}/devices", text)
+        self.assertIn("rxRateBps", text)
+        self.assertNotIn("Example Fiber", text)
+        self.assertNotIn("Living room", text)
 
 
 class ScreenTests(unittest.TestCase):
