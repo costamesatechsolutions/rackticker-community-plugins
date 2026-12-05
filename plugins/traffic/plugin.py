@@ -303,7 +303,7 @@ class TrafficProvider(Provider):
     async def fetch(self):
         now = time.monotonic()
         settings = self.context.settings
-        if self.cached is None or now >= self.cache_until:
+        if now >= self.cache_until:
             if self.session is None or self.session.closed:
                 self.session = aiohttp.ClientSession(
                     timeout=aiohttp.ClientTimeout(total=5),
@@ -312,7 +312,14 @@ class TrafficProvider(Provider):
             chosen = settings["dispatch_centers"].strip().lower()
             centers = None if chosen in ("", "auto") and home else \
                 {code.strip().upper() for code in settings["dispatch_centers"].split(",") if code.strip() and code.strip().lower() != "auto"} or {"OCCC"}
-            xml = await self._get(FEED, text=True)
+            try:
+                xml = await self._get(FEED, text=True)
+            except Exception:
+                # CHP not answering: try again in a minute, not on every round.
+                self.cache_until = now + 60
+                if self.cached is None:
+                    raise
+                return Snapshot(self.cached, source="chp")
             incidents = await offload(parse_feed, xml, centers, home, settings["radius_miles"])
             signs, routes, drive = [], [], []
             if home:
@@ -331,6 +338,8 @@ class TrafficProvider(Provider):
             self.cached = {"incidents": recent(incidents, datetime.now(PACIFIC), settings["max_age_hours"]),
                            "signs": signs, "freeways": routes[:4], "drive": drive}
             self.cache_until = now + settings["refresh_seconds"]
+        if self.cached is None:
+            raise ConnectionError("CHP not answering")
         return Snapshot(self.cached, source="chp")
 
     async def close(self):

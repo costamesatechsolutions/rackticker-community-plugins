@@ -105,7 +105,7 @@ class F1Provider(Provider):
 
     async def fetch(self):
         now = time.monotonic()
-        if self.cached is None or now >= self.cache_until:
+        if now >= self.cache_until:
             if self.session is None or self.session.closed:
                 self.session = aiohttp.ClientSession(
                     timeout=aiohttp.ClientTimeout(total=5),
@@ -114,12 +114,18 @@ class F1Provider(Provider):
                 self._json(API), self._json(BASE + "last/results.json"), self._json(BASE + "driverStandings.json"),
                 return_exceptions=True)
             if isinstance(upcoming, Exception):
-                raise upcoming
+                # Jolpica allows 500 requests an hour: a failure waits two minutes.
+                self.cache_until = now + 120
+                if self.cached is None:
+                    raise upcoming
+                return Snapshot(self.cached, source="jolpica")
             data = normalize(upcoming, self.context.settings["timezone"])
             data["last"] = None if isinstance(last, Exception) else podium(last)
             data["standings"] = None if isinstance(table, Exception) else standings(table)
             self.cached = data
             self.cache_until = now + self.context.settings["refresh_seconds"]
+        if self.cached is None:
+            raise ConnectionError("Jolpica not answering")
         return Snapshot(self.cached, source="jolpica")
 
     async def close(self):

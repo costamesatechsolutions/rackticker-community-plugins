@@ -81,6 +81,7 @@ class Spotify:
     def __init__(self, session):
         self.session = session
         self.access, self.expires = None, 0.0
+        self.refused, self.refused_until, self.refused_seed, self.slow_until = "", 0.0, None, 0.0
 
     def _stored(self, seed):
         path = Path.home() / TOKEN_FILE
@@ -102,6 +103,8 @@ class Spotify:
         if self.access and time.time() < self.expires - 60:
             return self.access
         seed = settings["spotify_refresh_token"].strip()
+        if time.time() < self.refused_until and seed == self.refused_seed:
+            raise ValueError(self.refused)      # a fresh login (a new seed) is tried straight away
         client = settings["spotify_client_id"].strip()
         if not seed or not client:
             raise ValueError("Connect Spotify: run spotify_login.py from this plugin's folder (see its README)")
@@ -109,16 +112,28 @@ class Spotify:
         async with self.session.post(SPOTIFY_TOKEN, data=form) as response:
             payload = await response.json(content_type=None)
             if response.status != 200:
-                raise ValueError(f"Spotify login expired ({payload.get('error', response.status)}): "
-                                 "run spotify_login.py again")
+                # Asking again every few seconds would not fix a refused login, and Spotify
+                # throttles an app that keeps trying: wait ten minutes.
+                self.refused = (f"Spotify login expired ({payload.get('error', response.status)}): "
+                                "run spotify_login.py again")
+                self.refused_until, self.refused_seed = time.time() + 600, seed
+                raise ValueError(self.refused)
         if payload.get("refresh_token"):
             self._store(seed, payload["refresh_token"])
         self.access, self.expires = payload["access_token"], time.time() + int(payload.get("expires_in", 3600))
         return self.access
 
     async def playing(self, settings):
+        if time.time() < self.slow_until:
+            raise ConnectionError("Spotify asked RackTicker to slow down")
         token = await self._token(settings)
         async with self.session.get(SPOTIFY_PLAYING, headers={"Authorization": f"Bearer {token}"}) as response:
+            if response.status == 429:
+                try:
+                    wait = float(response.headers.get("Retry-After", 30))
+                except ValueError:
+                    wait = 30.0
+                self.slow_until = time.time() + max(5.0, min(wait, 3600.0))
             if response.status == 401:
                 self.access = None
             if response.status in (204, 202):

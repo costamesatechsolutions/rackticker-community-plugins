@@ -296,7 +296,9 @@ class Onboard(Provider):
 
     async def fetch(self):
         now = time.monotonic()
-        if self.data is not None and now < self.cache_until:
+        if now < self.cache_until:
+            if self.data is None:
+                raise ConnectionError("Amtraker did not answer")
             return Snapshot(self.data, source="amtraker")
         if self.session is None or self.session.closed:
             self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5))
@@ -312,6 +314,10 @@ class Onboard(Provider):
 
         answers = await asyncio.gather(*(one(number) for number in numbers))
         if all(answer is None for answer in answers):
+            # Ask again in a minute, not on every round; the last ride stays up meanwhile.
+            self.cache_until = now + 60
+            if self.data is not None:
+                return Snapshot(self.data, source="amtraker")
             raise ConnectionError("Amtraker did not answer")
         coords = await self._stations()
         rides = []

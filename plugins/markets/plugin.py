@@ -196,7 +196,7 @@ class MarketsProvider(Provider):
     async def fetch(self):
         settings = self.context.settings
         tick = time.monotonic()
-        if tick >= self.cache_until or not self.rows:
+        if tick >= self.cache_until:
             if self.session is None or self.session.closed:
                 self.session = aiohttp.ClientSession(
                     timeout=aiohttp.ClientTimeout(total=5),
@@ -210,7 +210,8 @@ class MarketsProvider(Provider):
             rows = [row for pair in zip_longest(poly_rows, kalshi_rows) for row in pair if row]
             if rows:
                 self.rows = rows
-            self.cache_until = tick + settings["refresh_seconds"]
+            # Nothing usable: ask again in a minute, not on every five-second round.
+            self.cache_until = tick + (settings["refresh_seconds"] if rows else min(60, settings["refresh_seconds"]))
         if not self.rows:
             raise ConnectionError("Prediction market feeds returned no usable markets")
         return Snapshot(self.rows, source="public_markets", metadata={"rotation_size": len(self.rows)})

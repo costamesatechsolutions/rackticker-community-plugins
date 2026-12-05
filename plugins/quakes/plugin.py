@@ -117,14 +117,24 @@ class Feed(Provider):
             self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5))
         key = (home, settings["radius_miles"])
         asked, at, payload = self.asked
+        if asked == key and payload is None and time.monotonic() - at < ASK_EVERY:
+            raise ConnectionError("USGS not answering")
         if asked != key or time.monotonic() - at >= ASK_EVERY:
             since = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%S")
             params = {"format": "geojson", "latitude": home[0], "longitude": home[1], "orderby": "time",
                       "maxradiuskm": round(settings["radius_miles"] * 1.609), "starttime": since, "minmagnitude": "1.5"}
-            async with self.session.get(USGS, params=params) as response:
-                response.raise_for_status()
-                payload = await response.json(content_type=None)
-            self.asked = (key, time.monotonic(), payload)
+            try:
+                async with self.session.get(USGS, params=params) as response:
+                    response.raise_for_status()
+                    payload = await response.json(content_type=None)
+            except Exception:
+                # USGS not answering: keep the last reply and ask again in a minute.
+                if asked != key or payload is None:
+                    self.asked = (key, time.monotonic() - ASK_EVERY + 60, None)
+                    raise
+                self.asked = (key, time.monotonic() - ASK_EVERY + 60, payload)
+            else:
+                self.asked = (key, time.monotonic(), payload)
         quakes = []
         for feature in payload.get("features") or []:
             props, coords = feature.get("properties") or {}, (feature.get("geometry") or {}).get("coordinates")

@@ -101,6 +101,8 @@ class Feed(Provider):
         home = (settings["latitude"], settings["longitude"])
         if time.monotonic() - self.asked < ASK_EVERY and self.data:
             return Snapshot({**self.data, "home": home})
+        if time.monotonic() - self.asked < 30 and not self.data:
+            raise ConnectionError("NOAA not answering")
         if self.session is None or self.session.closed:
             self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5),
                                                  headers={"User-Agent": "RackTicker space weather plugin"})
