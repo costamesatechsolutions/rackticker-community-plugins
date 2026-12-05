@@ -5,5 +5,6 @@
   "description": "Any number or text from a JSON web address, shown as a big clean card. No code: paste a link and the field to show.",
   "author": "Costa Mesa Tech Solutions",
   "version": "1.0.1",
-  "homepage": "https://github.com/costamesatechsolutions/rackticker-community-plugins/tree/main/plugins/url_data"
+  "homepage": "https://github.com/costamesatechsolutions/rackticker-community-plugins/tree/main/plugins/url_data",
+  "category": "more"
 }

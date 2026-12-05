@@ -5,5 +5,6 @@
   "description": "The song you are listening to, like an old car stereo: album art, the title and artist scrolling past, track number and time, and a segmented spectrum analyser. From Spotify or any Home Assistant media player.",
   "author": "Costa Mesa Tech Solutions",
   "version": "1.1.2",
-  "homepage": "https://github.com/costamesatechsolutions/rackticker-community-plugins/tree/main/plugins/now_playing"
+  "homepage": "https://github.com/costamesatechsolutions/rackticker-community-plugins/tree/main/plugins/now_playing",
+  "category": "ambient"
 }

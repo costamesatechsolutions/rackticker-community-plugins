@@ -5,5 +5,6 @@
   "description": "The display above the carriage doors, for a train that is really running: the next stop in big letters, when it gets there, how fast it is going, whether it is on time, and the train moving along the line to it.",
   "author": "Costa Mesa Tech Solutions",
   "version": "2.0.1",
-  "homepage": "https://github.com/costamesatechsolutions/rackticker-community-plugins/tree/main/plugins/onboard"
+  "homepage": "https://github.com/costamesatechsolutions/rackticker-community-plugins/tree/main/plugins/onboard",
+  "category": "ambient"
 }
