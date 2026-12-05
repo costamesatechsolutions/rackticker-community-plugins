@@ -61,5 +61,61 @@ class ScreenTests(unittest.TestCase):
         self.assertFalse(iss.Station().available(context(time.time(), {"tle": None})))
 
 
+
+class OrbitSourceTests(unittest.TestCase):
+    def test_reads_the_pair_from_either_source(self):
+        ariss = f"ISS (ZARYA)\n{L1}\n{L2}\n"
+        self.assertEqual(iss.tle_pair(ariss), (L1, L2))
+        self.assertIsNone(iss.tle_pair("<html>busy</html>"))
+
+    def test_falls_back_to_the_second_source_and_keeps_it(self):
+        import asyncio, os, tempfile
+        from unittest import mock
+        asked = []
+
+        class Answer:
+            def __init__(self, url):
+                self.url = url
+
+            async def __aenter__(self):
+                asked.append(self.url)
+                if "celestrak" in self.url:
+                    raise TimeoutError()
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            def raise_for_status(self):
+                pass
+
+            async def text(self):
+                return f"ISS (ZARYA)\n{L1}\n{L2}\n" if "ariss" in self.url else '{"people": []}'
+
+        session = SimpleNamespace(get=lambda url, **_: Answer(url), closed=False)
+
+        async def run(feed):
+            feed.session = session
+            first = await feed.fetch()          # the orbit downloads beside the round
+            for _ in range(20):
+                await asyncio.sleep(0.01)
+                if feed.tle_task is None or feed.tle_task.done():
+                    break
+            return first, await feed.fetch()
+
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HOME": home}):
+            feed = iss.Feed(SimpleNamespace(settings=dict(SETTINGS), emit_event=lambda *a: True))
+            first, second = asyncio.run(run(feed))
+            self.assertIsNone(first.data["tle"])
+            self.assertEqual(second.data["tle"], (L1, L2))
+            orbit = [url for url in asked if url in iss.TLE_URLS]
+            self.assertEqual(orbit, list(iss.TLE_URLS))
+            self.assertEqual(iss.kept_tle(3600), (L1, L2))
+            restarted = iss.Feed(SimpleNamespace(settings=dict(SETTINGS), emit_event=lambda *a: True))
+            restarted.session, asked[:] = session, []
+            self.assertEqual(asyncio.run(restarted.fetch()).data["tle"], (L1, L2))
+            self.assertNotIn(iss.TLE_URLS[0], asked)    # a restart reads the kept orbit, not CelesTrak
+
+
 if __name__ == "__main__":
     unittest.main()

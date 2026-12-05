@@ -6,11 +6,13 @@ what it is flying over, how fast, when the crew next sees the sun set, when you 
 next see it from home, and who is aboard. During a pass you can see, the screen
 takes over and points to it in the sky.
 
-Positions come from the station's published orbit (CelesTrak), worked forward here,
-so it keeps moving even while the network is down.
+Positions come from the station's published orbit (CelesTrak, or the ARISS copy when
+CelesTrak does not answer), worked forward here, so it keeps moving even while the
+network is down. The last orbit is kept on disk, so a restart does not ask again.
 """
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from functools import lru_cache
 import json
@@ -24,7 +26,11 @@ from PIL import Image, ImageDraw
 from rackticker import (Module, Plugin, Provider, Snapshot, Storyboard, draw_text, draw_tiny, offload,
                          text_width, tiny_width)
 
-TLE_URL = "https://celestrak.org/NORAD/elements/gp.php?CATNR=25544&FORMAT=tle"
+# CelesTrak first; ARISS publishes the same element set and answers when CelesTrak does not
+# (CelesTrak stops answering a whole household that asks too often).
+TLE_URLS = ("https://celestrak.org/NORAD/elements/gp.php?CATNR=25544&FORMAT=tle",
+            "https://live.ariss.org/iss.txt")
+TLE_KEPT = "iss.tle"
 CREW_URL = "https://corquaid.github.io/international-space-station-APIs/JSON/people-in-space.json"
 TLE_EVERY, CREW_EVERY, PASSES_EVERY = 4 * 3600, 6 * 3600, 1800
 SEARCH_DAYS = 7
@@ -271,11 +277,40 @@ def daylight_map(minute):
 
 # --- the provider ----------------------------------------------------------------------------
 
+
+def tle_pair(text):
+    """The two element lines from a TLE file, checked by parsing them; None if absent."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    pair = [line for line in lines if line[:2] in ("1 ", "2 ")][:2]
+    if len(pair) != 2:
+        return None
+    parse_tle(*pair)
+    return tuple(pair)
+
+
+def keep_tle(pair):
+    try:
+        (Path.home() / TLE_KEPT).write_text("\n".join(pair) + "\n")
+    except OSError:
+        pass
+
+
+def kept_tle(max_age):
+    """The orbit kept from last time, if younger than max_age seconds."""
+    path = Path.home() / TLE_KEPT
+    try:
+        if time.time() - path.stat().st_mtime > max_age:
+            return None
+        return tle_pair(path.read_text())
+    except (OSError, ValueError, IndexError):
+        return None
+
 class Feed(Provider):
     def __init__(self, context):
         self.context = context
         self.session = None
-        self.tle, self.tle_at = None, -1e9
+        self.tle, self.tle_at, self.looked_on_disk = None, -1e9, False
+        self.tle_task, self.tle_retry = None, 0.0
         self.crew, self.crew_at = [], -1e9
         self.passes, self.passes_key, self.passes_at = [], None, -1e9
         self.alerted = set()
@@ -285,24 +320,46 @@ class Feed(Provider):
             response.raise_for_status()
             return await response.text()
 
+    async def _download_tle(self):
+        """The element pair from the first source that answers, or None."""
+        for url in TLE_URLS:
+            try:
+                async with self.session.get(url, timeout=aiohttp.ClientTimeout(total=20, sock_connect=8)) as response:
+                    response.raise_for_status()
+                    pair = tle_pair(await response.text())
+            except (aiohttp.ClientError, TimeoutError, ValueError):
+                continue
+            if pair:
+                return pair
+        return None
+
     async def fetch(self):
         settings = self.context.settings
         if self.session is None or self.session.closed:
             self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5),
                                                  headers={"User-Agent": "RackTicker space station plugin"})
         clock = time.monotonic()
-        if clock - self.tle_at >= TLE_EVERY or self.tle is None:
-            try:
-                lines = [line.strip() for line in (await self._get(TLE_URL)).splitlines() if line.strip()]
-                pair = [line for line in lines if line[:2] in ("1 ", "2 ")]
-                if len(pair) == 2:
-                    parse_tle(*pair)
-                    self.tle = tuple(pair)
+        if not self.looked_on_disk:
+            self.looked_on_disk = True
+            self.tle = await asyncio.to_thread(kept_tle, TLE_EVERY)
+            if self.tle is not None:
                 self.tle_at = clock
-            except (aiohttp.ClientError, TimeoutError, ValueError):
-                self.tle_at = clock - TLE_EVERY + 300 if self.tle else clock - TLE_EVERY + 30
+        # The orbit downloads on its own beside the rounds: trying CelesTrak and then ARISS
+        # can take longer than one round is given.
+        if self.tle_task is None and (self.tle is None or clock - self.tle_at >= TLE_EVERY) and clock >= self.tle_retry:
+            self.tle_task = asyncio.ensure_future(self._download_tle())
+        if self.tle_task is not None and self.tle_task.done():
+            task, self.tle_task = self.tle_task, None
+            pair = None if task.cancelled() or task.exception() else task.result()
+            if pair:
+                self.tle, self.tle_at = pair, clock
+                await asyncio.to_thread(keep_tle, pair)
+            else:
+                self.tle_retry = clock + (300 if self.tle else 30)
                 if self.tle is None:
-                    raise
+                    self.tle = await asyncio.to_thread(kept_tle, 14 * 86400)
+                if self.tle is None:
+                    raise ConnectionError("Neither CelesTrak nor ARISS answered")
         if clock - self.crew_at >= CREW_EVERY:
             self.crew_at = clock
             try:
@@ -313,7 +370,7 @@ class Feed(Provider):
                 self.crew_at = clock - CREW_EVERY + 600
         home = (settings["latitude"], settings["longitude"])
         now = time.time()
-        if home != (0, 0):
+        if home != (0, 0) and self.tle:
             key = (self.tle, home)
             if key != self.passes_key or clock - self.passes_at >= PASSES_EVERY:
                 self.passes = await offload(find_passes, *self.tle, *home, now)
@@ -328,6 +385,8 @@ class Feed(Provider):
                          "passes": [found for found in self.passes if found["end"] > now]})
 
     async def close(self):
+        if self.tle_task is not None:
+            self.tle_task.cancel()
         if self.session and not self.session.closed:
             await self.session.close()
 
