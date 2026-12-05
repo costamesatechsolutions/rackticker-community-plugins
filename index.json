@@ -272,6 +272,14 @@
       "description": "A robot plays the five-letter word game on its own: each guess typed out, the tiles flipping green, gold and grey, how many words could still be the answer, the share grid filling up, and its running average. Usually done in three or four.",
       "url": "https://github.com/costamesatechsolutions/rackticker-community-plugins/tree/main/plugins/word_bot",
       "category": "games"
+    },
+    {
+      "id": "unifi",
+      "name": "UniFi",
+      "author": "Costa Mesa Tech Solutions",
+      "description": "Your UniFi network from the console's own local API: internet speed right now with a ten-minute graph, how many devices are on Wi-Fi and wired, every UniFi device's state, the busiest users this minute and your last speed test, with a take-over when gear goes offline. Needs a UniFi console and an API key.",
+      "url": "https://github.com/costamesatechsolutions/rackticker-community-plugins/tree/main/plugins/unifi",
+      "category": "rack"
     }
   ]
 }

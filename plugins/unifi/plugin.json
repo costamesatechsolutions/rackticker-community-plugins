@@ -1,0 +1,10 @@
+{
+  "id": "unifi",
+  "name": "UniFi",
+  "entry": "plugin.py",
+  "description": "Your UniFi network from the console's own local API: internet speed right now with a ten-minute graph, how many devices are on Wi-Fi and wired, every UniFi device's state, the busiest users this minute and your last speed test, with a take-over when gear goes offline. Needs a UniFi console and an API key.",
+  "author": "Costa Mesa Tech Solutions",
+  "version": "1.0.0",
+  "homepage": "https://github.com/costamesatechsolutions/rackticker-community-plugins/tree/main/plugins/unifi",
+  "category": "rack"
+}
