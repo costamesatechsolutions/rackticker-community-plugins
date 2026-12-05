@@ -4,7 +4,9 @@ Departures: live station boards from Budapest, Rome, Milan, Florence, Venice,
 Naples and Zürich, each drawn the way that country's boards look.
 
 Live data, no keys: MÁV (Hungary), ViaggiaTreno (Trenitalia) and the Swiss
-open transport API. While a station sleeps, "Clock" can replay its timetable at
+open transport API. (ViaggiaTreno has refused every request since December 2026,
+so the Italian boards are out of the tours until it answers again; they can still be
+picked one at a time.) While a station sleeps, "Clock" can replay its timetable at
 your own time of day, so the board is busy when you are awake.
 
 ## Install

@@ -63,8 +63,10 @@ STATIONS = {
     "waterloo": ("Waterloo", "London", "Europe/London", "tfl", "940GZZLUWLO", "tfl"),
     "baker_street": ("Baker Street", "London", "Europe/London", "tfl", "940GZZLUBST", "tfl"),
 }
-EURO_TOUR = ("budapest_keleti", "roma_termini", "milano_centrale", "firenze_smn", "venezia_sl",
-             "napoli_centrale", "zurich_hb")
+# ViaggiaTreno has answered 403 to every request since December 2026, so the Italian
+# boards stay choosable one at a time but are left out of the tours.
+ITALY = ("roma_termini", "milano_centrale", "firenze_smn", "venezia_sl", "napoli_centrale")
+EURO_TOUR = ("budapest_keleti", "zurich_hb")
 US_TOUR = ("los_angeles_union", "anaheim_artic", "san_diego", "seattle_king_street", "chicago_union",
            "new_york_penn", "washington_union", "boston_south",
            "sf_embarcadero", "sf_powell", "oakland_12th", "berkeley")
@@ -73,7 +75,7 @@ SOCAL_TOUR = ("la_union_metrolink", "anaheim_metrolink", "fullerton", "santa_ana
               "san_juan_capistrano", "riverside", "burbank_airport")
 TOURS = {"tour": EURO_TOUR + LONDON_TOUR, "usa": US_TOUR, "socal": SOCAL_TOUR, "london": LONDON_TOUR,
          "world": EURO_TOUR + LONDON_TOUR + US_TOUR + SOCAL_TOUR}
-TOUR = EURO_TOUR + LONDON_TOUR + US_TOUR + SOCAL_TOUR   # the order boards are shown in, whichever are loaded
+TOUR = EURO_TOUR + ITALY + LONDON_TOUR + US_TOUR + SOCAL_TOUR   # the order boards are shown in, whichever are loaded
 # Metrolink names a stop by its platform code; this reads it back to know when a
 # train on the board is finishing its run here rather than passing through.
 STATIONS_BY_PLATFORM = {code: name for name, _city, _zone, source, code, _style in STATIONS.values()
