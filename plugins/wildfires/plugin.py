@@ -28,6 +28,9 @@ WHITE, GREY, AMBER, GOLD, RED, GREEN = ((236, 238, 236), (140, 146, 150), (255, 
                                         (255, 50, 30), (90, 230, 120))
 COMPASS = ("N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW")
 SUMMARY, CARD = 6.0, 7.0
+# The national list keeps fires nobody closed out: no containment ever reported and
+# months old. Past three weeks with no containment figure, a record is paperwork, not a fire.
+UNREPORTED_DAYS = 21
 NAME_REST, NAME_SPEED = 1.3, 18
 
 
@@ -53,7 +56,8 @@ def tidy(name):
     return " ".join(words)
 
 
-def parse(payload, home, within, smallest=10):
+def parse(payload, home, within, smallest=10, now=None):
+    now = time.time() if now is None else now
     fires = []
     for feature in payload.get("features") or []:
         attributes, geometry = feature.get("attributes") or {}, feature.get("geometry") or {}
@@ -63,12 +67,15 @@ def parse(payload, home, within, smallest=10):
         distance = miles(home, where)
         contained = attributes.get("PercentContained")
         size = float(attributes.get("IncidentSize") or 0)
+        started = (attributes.get("FireDiscoveryDateTime") or 0) / 1000
         if distance > within or (contained is not None and contained >= 100) or size < smallest:
             continue      # far away, out, or a spot fire caught at a few acres (most first reports)
+        if contained is None and now - started > UNREPORTED_DAYS * 86400:
+            continue      # never reported on and weeks old: a record left open, not a fire burning
         fires.append({"name": tidy(attributes.get("IncidentName")), "acres": float(attributes.get("IncidentSize") or 0),
                       "contained": contained, "miles": round(distance),
                       "look": COMPASS[round(bearing(home, where) / 22.5) % 16],
-                      "started": (attributes.get("FireDiscoveryDateTime") or 0) / 1000,
+                      "started": started,
                       "state": str(attributes.get("POOState") or "").replace("US-", "")})
     return fires
 

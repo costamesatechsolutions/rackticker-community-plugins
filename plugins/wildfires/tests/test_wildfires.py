@@ -27,10 +27,22 @@ def context(ts, data, t=0.0):
 
 class ParseTests(unittest.TestCase):
     def test_keeps_real_nearby_burning_fires(self):
-        found = fires.parse(PAYLOAD, HOME, 250, 10)
+        found = fires.parse(PAYLOAD, HOME, 250, 10, now=1791100000)
         self.assertEqual([fire["name"] for fire in found], ["Bouquet"])
         self.assertEqual(found[0]["look"], "NNW")
         self.assertTrue(60 < found[0]["miles"] < 75)
+
+    def test_drops_months_old_fires_never_reported_on(self):
+        now = 1791000000
+        payload = {"features": [
+            {"attributes": {"IncidentName": "ALPER", "IncidentSize": 105, "PercentContained": None,
+                            "FireDiscoveryDateTime": (now - 104 * 86400) * 1000}, "geometry": {"x": -118.4, "y": 34.5}},
+            {"attributes": {"IncidentName": "FRESH", "IncidentSize": 300, "PercentContained": None,
+                            "FireDiscoveryDateTime": (now - 2 * 86400) * 1000}, "geometry": {"x": -118.4, "y": 34.5}},
+            {"attributes": {"IncidentName": "LONG HAUL", "IncidentSize": 90000, "PercentContained": 40,
+                            "FireDiscoveryDateTime": (now - 60 * 86400) * 1000}, "geometry": {"x": -118.4, "y": 34.5}}]}
+        names = [fire["name"] for fire in fires.parse(payload, HOME, 250, 10, now=now)]
+        self.assertEqual(names, ["Fresh", "Long Haul"])
 
     def test_names(self):
         self.assertEqual(fires.tidy("0445 CROSSWHITE"), "0445 Crosswhite")
@@ -39,7 +51,7 @@ class ParseTests(unittest.TestCase):
 
 class ScreenTests(unittest.TestCase):
     def test_cards(self):
-        found = fires.parse(PAYLOAD, HOME, 250, 10) * 2
+        found = fires.parse(PAYLOAD, HOME, 250, 10, now=1791100000) * 2
         module = fires.Wildfires()
         frames = {module.render(context(1791767641, found, t)).tobytes() for t in (0, 3, 7, 10, 14)}
         self.assertGreaterEqual(len(frames), 4)
