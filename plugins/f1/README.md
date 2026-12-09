@@ -1,6 +1,6 @@
 # Formula 1
 
-Formula 1: a start-light gantry counting down to lights out, the last race's podium and the championship fight. Key-free Jolpica (Ergast-compatible) API.
+Formula 1: a start-light gantry counting down to lights out, the last race's podium and both championships; between seasons, the new world champion, the finale and title history back to 1950. Key-free Jolpica (Ergast-compatible) API.
 
 ## Install
 

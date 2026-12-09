@@ -48,8 +48,36 @@ class MovedPluginTests(unittest.TestCase):
         config = validate_config({"plugins": {"f1": {}}, "modules": {"f1": {"enabled": True}},
                                   "playlist": [{"id": "f1", "module": "f1"}]}, registry)
         context = RenderContext(datetime.now(timezone.utc), 5, config,
-                                {"f1": Snapshot(row)}, Message("X", "X"), SystemStatus())
+                                {"f1": Snapshot({"next": row, "over": False})}, Message("X", "X"), SystemStatus())
         self.assertIsNotNone(validate_frame(F1.F1Module().render(context)).getbbox())
+
+    def test_f1_off_season_shows_the_champion_and_history(self):
+        empty = {"MRData": {"RaceTable": {"season": "2027", "Races": []}}}
+        self.assertIsNone(F1.normalize(empty, "America/Los_Angeles"))
+        table = {"MRData": {"StandingsTable": {"StandingsLists": [{"season": "2026", "round": "23", "DriverStandings": [
+            {"position": str(i + 1), "points": str(400 - i * 50), "wins": "10",
+             "Driver": {"code": code, "familyName": name}, "Constructors": [{"constructorId": "mercedes", "name": "Mercedes"}]}
+            for i, (code, name) in enumerate((("ANT", "Antonelli"), ("VER", "Verstappen"), ("RUS", "Russell")))]}]}}}
+        top, leader = F1.standings(table)
+        self.assertEqual((leader["season"], leader["name"]), (2026, "ANTONELLI"))
+        history = F1.champions(leader)
+        self.assertEqual(history[-1], (2026, "ANTONELLI", "MERCEDES"))
+        self.assertEqual([row[2] for row in F1.title_counts(history)[:2]], ["HAMILTON", "SCHUMACHER"])
+        registry = PluginRegistry()
+        registry.register(F1.plugin)
+        config = validate_config({"plugins": {"f1": {}}, "modules": {"f1": {"enabled": True}},
+                                  "playlist": [{"id": "f1", "module": "f1"}]}, registry)
+        data = {"next": None, "next_season": 2027, "last": None, "standings": top, "teams": None,
+                "over": True, "champion": leader}
+        module = F1.F1Module()
+        now = datetime(2026, 12, 8, 10, tzinfo=timezone.utc)
+        pages = module._pages(data, now)
+        self.assertEqual(pages[0], "champion")
+        self.assertEqual(pages[-1], "offseason")
+        for index in range(len(pages)):
+            context = RenderContext(now, index * F1.PAGE_SECONDS + 3, config,
+                                    {"f1": Snapshot(data)}, Message("X", "X"), SystemStatus())
+            self.assertIsNotNone(validate_frame(module.render(context)).getbbox())
 
     def test_market_parsers_accept_public_api_formats(self):
         poly = MARKETS.polymarket_events([{"title": "Will it rain?", "volume24hr": "1200", "markets": [{
