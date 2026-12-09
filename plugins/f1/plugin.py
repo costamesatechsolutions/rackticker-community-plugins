@@ -35,7 +35,8 @@ TEAM_COLORS = {"mercedes": (0, 210, 190), "ferrari": (230, 20, 20), "red_bull": 
                "cadillac": (230, 200, 120)}
 # Drivers' world champions before the seasons Jolpica serves live. History does not
 # change, and Jolpica has no all-seasons query (one request per year would eat the
-# hourly allowance), so the table ships with the plugin. Seasons after 2025 come live.
+# hourly allowance), so the table ships with the plugin. Add each new champion here;
+# until then the latest finished season comes live from the standings.
 CHAMPIONS = (
     (1950, "FARINA", "ALFA ROMEO"), (1951, "FANGIO", "ALFA ROMEO"), (1952, "ASCARI", "FERRARI"),
     (1953, "ASCARI", "FERRARI"), (1954, "FANGIO", "MERCEDES"), (1955, "FANGIO", "MERCEDES"),
@@ -62,7 +63,7 @@ CHAMPIONS = (
     (2016, "N. ROSBERG", "MERCEDES"), (2017, "HAMILTON", "MERCEDES"), (2018, "HAMILTON", "MERCEDES"),
     (2019, "HAMILTON", "MERCEDES"), (2020, "HAMILTON", "MERCEDES"), (2021, "VERSTAPPEN", "RED BULL"),
     (2022, "VERSTAPPEN", "RED BULL"), (2023, "VERSTAPPEN", "RED BULL"), (2024, "VERSTAPPEN", "RED BULL"),
-    (2025, "NORRIS", "MCLAREN"))
+    (2025, "NORRIS", "MCLAREN"), (2026, "ANTONELLI", "MERCEDES"))
 HISTORY_COLORS = {"ALFA ROMEO": (200, 20, 40), "MASERATI": (0, 90, 220), "COOPER": (0, 160, 80),
                   "BRM": (0, 140, 70), "LOTUS": (230, 190, 0), "BRABHAM": (0, 120, 230),
                   "MATRA": (0, 80, 230), "TYRRELL": (0, 100, 230), "BENETTON": (0, 180, 90),
